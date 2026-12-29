@@ -1,0 +1,61 @@
+name: RocksDB Write-Amplification Benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      go_test_timeout:
+        description: "Go test timeout for RocksDB benchmark"
+        required: false
+        default: "20m"
+  schedule:
+    # Weekly benchmark sanity check on Sundays at 02:00 UTC
+    - cron: "0 2 * * 0"
+
+jobs:
+  rocksdb-benchmark:
+    name: Benchmark Lateness State Retention (10s vs 2m vs 15m)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: true
+
+      - name: Install RocksDB system headers and compression libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            librocksdb-dev \
+            libsnappy-dev \
+            zlib1g-dev \
+            liblz4-dev \
+            libzstd-dev \
+            build-essential
+
+      - name: Build CGo RocksDB worker binary
+        env:
+          CGO_ENABLED: "1"
+          ROCKSDB_CFLAGS: "-I/usr/include"
+          ROCKSDB_LDFLAGS: "-L/usr/lib/x86_64-linux-gnu -lrocksdb -lstdc++ -lm -lz -lsnappy -llz4 -lzstd"
+        run: make build-rocksdb
+
+      - name: Run RocksDB lateness write-amplification benchmark
+        env:
+          CGO_ENABLED: "1"
+          ROCKSDB_CFLAGS: "-I/usr/include"
+          ROCKSDB_LDFLAGS: "-L/usr/lib/x86_64-linux-gnu -lrocksdb -lstdc++ -lm -lz -lsnappy -llz4 -lzstd"
+        run: |
+          go test -tags rocksdb -v -timeout ${{ github.event.inputs.go_test_timeout || '20m' }} \
+            -run TestLatenessWriteAmplification ./bench/... | tee bench/results/benchmark_summary.txt
+
+      - name: Upload RocksDB statistics & benchmark table artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: rocksdb-lateness-benchmark-results
+          path: bench/results/
+          retention-days: 30
